@@ -248,20 +248,32 @@ class QuizPage(ttk.Frame):
         self.load_question()
 
     def show_result(self):
-        if not self.controller.session_mistakes:
-            messagebox.showinfo("結果", f"スコア: {self.controller.score}/{self.controller.total}\n間違えた単語はありません。")
-            self.controller.show_frame("MainMenu")
-            return
+        correct_words = [
+        word for word in self.controller.current_words
+        if word not in self.controller.session_mistakes]
 
         popup = tk.Toplevel(self)
         popup.title("間違えた単語の確認")
-        ttk.Label(popup, text="追加する間違えた単語を選択してください：", font=("Meiryo", 13)).pack(pady=10)
+        ttk.Label(popup, text="追加する単語を選択してください：", font=("Meiryo", 13)).pack(pady=10)
 
         vars = []
+
+        # 間違えた単語（初期状態：チェックON）
         for word in self.controller.session_mistakes:
             var = tk.BooleanVar(value=True)
             vars.append((var, word))
-            ttk.Checkbutton(popup, text=f"{word['word']} - {word['meaning']} ({word['section']})", variable=var).pack(anchor="w", padx=20)
+            ttk.Checkbutton(
+                popup, text=f"{word['word']} - {word['meaning']} ({word['section']})",
+                variable=var).pack(anchor="w", padx=20)
+
+        # 正解した単語（初期状態：チェックOFF）
+        for word in correct_words:
+            var = tk.BooleanVar(value=False)
+            vars.append((var, word))
+            ttk.Checkbutton(
+                popup, text=f"{word['word']} - {word['meaning']} ({word['section']})",
+                variable=var
+            ).pack(anchor="w", padx=20)
 
         def confirm():
             selected = [word for var, word in vars if var.get()]
@@ -269,11 +281,48 @@ class QuizPage(ttk.Frame):
             popup.destroy()
             self.controller.show_frame("MainMenu")
 
-        ttk.Button(popup, text="確定", command=lambda: [messagebox.showinfo("結果", f"スコア: {self.controller.score}/{self.controller.total}"), confirm()]).pack(pady=10)
+        ttk.Button(
+            popup,
+            text="確定",
+            command=lambda: [messagebox.showinfo(
+                "結果", f"スコア: {self.controller.score}/{self.controller.total}"), confirm()]
+        ).pack(pady=10)
+
 
 class MistakeReviewPage(QuizPage):
     def start_review(self):
         self.load_question()
+
+    def show_result(self):
+        popup = tk.Toplevel(self)
+        popup.title("復習結果 - 間違えた単語の削除")
+
+        ttk.Label(popup, text="❌ 復習済みの単語をリストから削除しますか？", font=("Meiryo", 13)).pack(pady=10)
+
+        vars = []
+
+        # 出題された単語（すべてチェックオフの状態）
+        for word in self.controller.current_words:
+            var = tk.BooleanVar(value=False)
+            vars.append((var, word))
+            ttk.Checkbutton(
+                popup,
+                text=f"{word['word']} - {word['meaning']} ({word['section']})",
+                variable=var
+            ).pack(anchor="w", padx=20)
+
+        def confirm():
+            selected_to_remove = [word for var, word in vars if var.get()]
+            for word in selected_to_remove:
+                self.controller.remove_mistake(word)
+
+            popup.destroy()
+            messagebox.showinfo("完了", "選択された単語をリストから削除しました")
+            self.controller.frames["MistakeListPage"].load_mistakes()
+            self.controller.show_frame("MainMenu")
+
+        ttk.Button(popup, text="確定", command=confirm).pack(pady=10)
+
 
 class MistakeListPage(ttk.Frame):
     def __init__(self, parent, controller):
