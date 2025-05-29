@@ -291,17 +291,39 @@ class QuizPage(ttk.Frame):
 
 class MistakeReviewPage(QuizPage):
     def start_review(self):
+        self.correct_count = 0  # 正解数カウントを初期化
         self.load_question()
 
-    def show_result(self):
-        popup = tk.Toplevel(self)
-        popup.title("復習結果 - 間違えた単語の削除")
+    def process_answer(self, selected):
+        correct = selected == self.controller.current_words[self.index]["meaning"]
+        if correct:
+            self.correct_count += 1
+        self.index += 1
+        if self.index < len(self.controller.current_words):
+            self.load_question()
+        else:
+            self.show_score_and_removal()
 
-        ttk.Label(popup, text="❌ 復習済みの単語をリストから削除しますか？", font=("Meiryo", 13)).pack(pady=10)
+    def show_score_and_removal(self):
+        # スコアポップアップ
+        score_popup = tk.Toplevel(self)
+        score_popup.title("復習結果")
+
+        total = len(self.controller.current_words)
+        message = f"正解数：{self.correct_count} / {total}"
+
+        ttk.Label(score_popup, text=message, font=("Meiryo", 14)).pack(pady=15)
+        ttk.Button(score_popup, text="次へ", command=lambda: [score_popup.destroy(), self.show_removal_popup()]).pack(pady=10)
+
+    def show_removal_popup(self):
+        # 間違えた単語から削除する確認ポップアップ
+        popup = tk.Toplevel(self)
+        popup.title("復習済み単語の削除")
+
+        ttk.Label(popup, text="復習した単語を間違いリストから削除しますか？", font=("Meiryo", 12)).pack(pady=10)
 
         vars = []
 
-        # 出題された単語（すべてチェックオフの状態）
         for word in self.controller.current_words:
             var = tk.BooleanVar(value=False)
             vars.append((var, word))
@@ -322,6 +344,7 @@ class MistakeReviewPage(QuizPage):
             self.controller.show_frame("MainMenu")
 
         ttk.Button(popup, text="確定", command=confirm).pack(pady=10)
+
 
 
 class MistakeListPage(ttk.Frame):
