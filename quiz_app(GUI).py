@@ -1,5 +1,4 @@
-
-#　ver.1.4
+#　スコア・リスト追加確認をメインウィンドウ化
 
 import csv
 import json
@@ -10,8 +9,7 @@ from tkinter import ttk, messagebox
 
 # ===== ファイルパス設定 =====
 CSV_FILES = {"section1": "section1.csv",      
-             "section2":"section2.csv"}
-
+             "section2": "section2.csv"}
 JSON_FILES = {"mistakes": "mistakes.json"}
 
 # ===== ファイル読み込み・保存関数 =====
@@ -248,46 +246,56 @@ class QuizPage(ttk.Frame):
         self.load_question()
 
     def show_result(self):
+        for widget in self.winfo_children():
+            widget.pack_forget()  # 一旦クイズ画面の全widgetを非表示
+
+        self.result_frame = ttk.Frame(self, style="White.TFrame")
+        self.result_frame.pack(fill="both", expand=True, padx=20, pady=20)
+
+        ttk.Label(self.result_frame, text="追加する単語を選択してください：", font=("Meiryo", 13)).pack(pady=(10, 15))
+
         correct_words = [
-        word for word in self.controller.current_words
-        if word not in self.controller.session_mistakes]
+            word for word in self.controller.current_words
+            if word not in self.controller.session_mistakes
+        ]
+        self.vars = []
 
-        popup = tk.Toplevel(self)
-        popup.title("間違えた単語の確認")
-        ttk.Label(popup, text="追加する単語を選択してください：", font=("Meiryo", 13)).pack(pady=10)
-
-        vars = []
-
-        # 間違えた単語（初期状態：チェックON）
+        # 間違えた単語（チェックON）
         for word in self.controller.session_mistakes:
             var = tk.BooleanVar(value=True)
-            vars.append((var, word))
+            self.vars.append((var, word))
             ttk.Checkbutton(
-                popup, text=f"{word['word']} - {word['meaning']} ({word['section']})",
-                variable=var).pack(anchor="w", padx=20)
+                self.result_frame,
+                text=f"{word['word']} - {word['meaning']} ({word['section']})",
+                variable=var
+            ).pack(anchor="w")
 
-        # 正解した単語（初期状態：チェックOFF）
+        # 正解した単語（チェックOFF）
         for word in correct_words:
             var = tk.BooleanVar(value=False)
-            vars.append((var, word))
+            self.vars.append((var, word))
             ttk.Checkbutton(
-                popup, text=f"{word['word']} - {word['meaning']} ({word['section']})",
+                self.result_frame,
+                text=f"{word['word']} - {word['meaning']} ({word['section']})",
                 variable=var
-            ).pack(anchor="w", padx=20)
+            ).pack(anchor="w")
 
-        def confirm():
-            selected = [word for var, word in vars if var.get()]
-            self.controller.finalize_mistakes(selected)
-            popup.destroy()
-            self.controller.show_frame("MainMenu")
+        # スコア表示
+        score_text = f"スコア: {self.controller.score}/{self.controller.total}"
+        ttk.Label(self.result_frame, text=score_text, font=("Meiryo", 12, "bold"), foreground="blue").pack(pady=10)
 
-        ttk.Button(
-            popup,
-            text="確定",
-            command=lambda: [messagebox.showinfo(
-                "結果", f"スコア: {self.controller.score}/{self.controller.total}"), confirm()]
-        ).pack(pady=10)
+        # 確定ボタン
+        ttk.Button(self.result_frame,
+                   text="メインメニューに戻る",
+                   command=self.confirm_result).pack(pady=15)
 
+    def confirm_result(self):
+        selected = [word for var, word in self.vars if var.get()]
+        self.controller.finalize_mistakes(selected)
+
+        # result_frame を消して、メインメニューへ
+        self.result_frame.pack_forget()
+        self.controller.show_frame("MainMenu")
 
 class MistakeReviewPage(QuizPage):
     def start_review(self):
@@ -344,8 +352,6 @@ class MistakeReviewPage(QuizPage):
             self.controller.show_frame("MainMenu")
 
         ttk.Button(popup, text="確定", command=confirm).pack(pady=10)
-
-
 
 class MistakeListPage(ttk.Frame):
     def __init__(self, parent, controller):
