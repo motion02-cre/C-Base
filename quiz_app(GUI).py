@@ -1,425 +1,446 @@
-#　スコア・リスト追加確認をメインウィンドウ化
-
+# === C-Learning コードver.2.2 (表示時間調整版 - 完全版) ===
+import tkinter as tk
+from tkinter import ttk, messagebox
 import csv
 import json
 import os
 import random
-import tkinter as tk
-from tkinter import ttk, messagebox
+from itertools import chain
 
 # ===== ファイルパス設定 =====
-CSV_FILES = {"section1": "section1.csv",      
-             "section2": "section2.csv"}
-JSON_FILES = {"mistakes": "mistakes.json"}
+CSV_FILES = {"section1": "section1.csv", "section2": "section2.csv"}
+LEARNED_FILE = "learned.json"
+MISTAKE_FILE = "mistake.json" 
 
-# ===== ファイル読み込み・保存関数 =====
-def load_words_from_csv(filename, section_name):
-    if not os.path.exists(filename):
-        return []
-    with open(filename, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        return [{"word": row["word"], "meaning": row["meaning"], "section": section_name} for row in reader]
+# ===== JSON読み書きユーティリティ =====
+def load_json(file_path):
+    if not os.path.exists(file_path): return []
+    with open(file_path, "r", encoding="utf-8") as f:
+        try:
+            return json.load(f)
+        except json.JSONDecodeError:
+            return []
 
-def load_words_from_json(filename):
-    if not os.path.exists(filename):
-        return []
-    with open(filename, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-def save_words_to_json(filename, data):
-    with open(filename, "w", encoding="utf-8") as f:
+def save_json(file_path, data):
+    with open(file_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-# ===== データ初期化：アプリ起動時に一度だけ読み込む =====
-CSV_DATA = {section: load_words_from_csv(path, section) for section, path in CSV_FILES.items()}
-MISTAKES_DATA = load_words_from_json(JSON_FILES["mistakes"])
+# ===== 全単語データ読み込み =====
+ALL_WORDS_FROM_CSV = {}
+for section, file_path in CSV_FILES.items():
+    if not os.path.exists(file_path):
+        ALL_WORDS_FROM_CSV[section] = []
+        continue
+    with open(file_path, newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        ALL_WORDS_FROM_CSV[section] = [{"word": row["word"], "meaning": row["meaning"], "section": section} for row in reader]
 
-# ===== GUI クラス定義 =====
+# ===== メインアプリケーションクラス =====
 class FlashcardApp(tk.Tk):
+    MODE_DIGEST = "section_digest"
+    MODE_RANDOM = "random_quiz"
+    MODE_LEARNED = "learned_review"
+    MODE_MISTAKE = "mistake_review"
+    
     def __init__(self):
         super().__init__()
-        self.title("英単語クイズ")
-        self.geometry("320x480")
+        self.title("C-Learning")
+        self.geometry("320x500")
+        self.resizable(False, False)
         self.configure(bg="#FAFAFA")
+        
+        self.grid_rowconfigure(0, weight=1)
+        self.grid_columnconfigure(0, weight=1)
 
-        # 状態変数
-        self.mistakes = MISTAKES_DATA.copy()
-        self.current_words = []
-        self.current_index = 0
-        self.score = 0
-        self.total = 0
+        self.setup_styles()
+
+        self.learned_words = load_json(LEARNED_FILE)
+        self.mistake_words = load_json(MISTAKE_FILE)
+        
+        self.main_menu_section = tk.StringVar(value="すべて")
+        self.main_menu_count = tk.IntVar(value=10)
+        self.edit_mode_section = tk.StringVar(value="すべて")
+        
+        self.current_quiz_words = []
         self.session_mistakes = []
-        self.current_section = ""
 
         self.container = ttk.Frame(self)
-        self.container.pack(fill="both", expand=True)
+        self.container.grid(row=0, column=0, sticky="nsew")
+        self.container.grid_rowconfigure(0, weight=1)
+        self.container.grid_columnconfigure(0, weight=1)
 
         self.frames = {}
-        for F in (MainMenu, QuizPage, MistakeReviewPage, MistakeListPage):
-            frame = F(parent=self.container, controller=self)
-            self.frames[F.__name__] = frame
+        for F in (MainMenu, QuizFrame, ResultConfirmationFrame, EditModeFrame):
+            frame = F(self.container, self)
+            self.frames[F] = frame
             frame.grid(row=0, column=0, sticky="nsew")
 
-        self.show_frame("MainMenu")
+        self.show_frame(MainMenu)
 
-    def show_frame(self, name):
-        self.frames[name].tkraise()
-
-    def start_quiz(self, section=None, num_questions=None, review_mode=False):
-        self.session_mistakes = []
-        self.current_section = section
-
-        if review_mode:
-            review_words = [w for w in self.mistakes if w["section"] == section]
-            if not review_words:
-             messagebox.showinfo("情報", f"{section} で間違えた単語がありません")
-             return
-            self.current_words = random.sample(review_words, min(num_questions, len(review_words)))
-            self.total = len(self.current_words)
-            self.current_index = 0
-            self.score = 0
-            self.frames["MistakeReviewPage"].start_review()
-            self.show_frame("MistakeReviewPage")
-        else:
-            words = CSV_DATA.get(section, [])
-            if not words:
-                messagebox.showinfo("エラー", f"{section} に単語が見つかりません")
-                return
-            self.current_words = random.sample(words, min(num_questions, len(words)))
-            self.total = len(self.current_words)
-            self.current_index = 0
-            self.score = 0
-            self.frames["QuizPage"].load_question()
-            self.show_frame("QuizPage")
-
-
-    def add_mistake(self, word):
-        if word not in self.session_mistakes:
-            self.session_mistakes.append(word)
-
-    def finalize_mistakes(self, selected_words):
-        for word in selected_words:
-            if not any(w["word"] == word["word"] and w["section"] == word["section"] for w in self.mistakes):
-                self.mistakes.append(word)
-        save_words_to_json(JSON_FILES["mistakes"], self.mistakes)
-        self.frames["MistakeListPage"].load_mistakes()
-
-    def remove_mistake(self, word):
-        self.mistakes = [w for w in self.mistakes if not (w["word"] == word["word"] and w["section"] == word["section"])]
-        save_words_to_json(JSON_FILES["mistakes"], self.mistakes)
-
-class MainMenu(ttk.Frame):
-    def __init__(self, parent, controller):
-        super().__init__(parent, style="White.TFrame")
-        self.controller = controller
-
-        # スタイル設定
+    def setup_styles(self):
         style = ttk.Style()
-        style.theme_use("clam")  # カスタムしやすいテーマ
+        style.theme_use("clam")
+        style.configure("TFrame", background="#FAFAFA")
+        style.configure("TLabel", background="#FAFAFA", font=("Meiryo", 11))
+        style.configure("TButton", font=("Meiryo", 11), padding=7)
+        style.configure("TMenubutton", font=("Meiryo", 10), width=8)
+        style.configure("Header.TLabel", font=("Meiryo", 19, "bold"))
+        style.configure("QuizWord.TLabel", font=("Meiryo", 22, "bold"))
+        style.configure("Result.TCheckbutton", font=("Meiryo", 9), background="#FAFAFA")
 
-        # ボタン共通スタイル（背景を明るく）
-        style.configure("TButton", font=("Meiryo", 14), padding=10, background="#f0f0f0", foreground="black")
-        style.map("TButton",
-                  background=[("active", "#d0e0ff")],
-                  relief=[("pressed", "sunken")])
+        font_setting = ("Meiryo", 10, "bold")
+        
+        style.configure("Correct.TButton", font=font_setting)
+        style.map("Correct.TButton", foreground=[('!disabled', 'white')], background=[('!disabled', '#A2ECA5'), ('disabled', '#A2ECA5')])
+        
+        style.configure("Incorrect.TButton", font=font_setting)
+        style.map("Incorrect.TButton", foreground=[('!disabled', 'white')], background=[('!disabled', "#F47269"), ('disabled', '#F47269')])
 
-        # フレームとラベルのスタイル（背景を白）
-        style.configure("White.TFrame", background="white")
-        style.configure("TLabel", background="white", font=("Meiryo", 14))
+    def show_frame(self, frame_class, **kwargs):
+        frame = self.frames[frame_class]
+        if hasattr(frame, "prepare_frame"):
+            frame.prepare_frame(**kwargs)
+        frame.tkraise()
 
-        # タイトルラベル
-        ttk.Label(self, text="📖 セクションを選択", font=("Meiryo", 15, "bold")).pack(pady=(30, 20))
+    def start_quiz(self, mode, section, count):
+        quiz_pool = []
+        
+        if mode == self.MODE_DIGEST and section == "すべて":
+            messagebox.showinfo("情報", "「セクション消化」モードは、\n個別のセクションを選択してください。")
+            return
 
-        # セクション選択メニュー
-        self.section_var = tk.StringVar(value="section1")
-        section_menu = ttk.OptionMenu(self, self.section_var, "section1", *CSV_FILES.keys())
-        section_menu.pack(pady=5)
+        if section == "すべて":
+            if mode == self.MODE_RANDOM:
+                quiz_pool = list(chain.from_iterable(ALL_WORDS_FROM_CSV.values()))
+            elif mode == self.MODE_LEARNED:
+                quiz_pool = self.learned_words
+            elif mode == self.MODE_MISTAKE:
+                quiz_pool = self.mistake_words
+        else:
+            if mode == self.MODE_DIGEST:
+                learned_set = {f"{w['section']}-{w['word']}" for w in self.learned_words}
+                mistake_set = {f"{w['section']}-{w['word']}" for w in self.mistake_words}
+                all_csv_words = ALL_WORDS_FROM_CSV.get(section, [])
+                quiz_pool = [w for w in all_csv_words if f"{w['section']}-{w['word']}" not in learned_set and f"{w['section']}-{w['word']}" not in mistake_set]
+            elif mode == self.MODE_RANDOM:
+                quiz_pool = ALL_WORDS_FROM_CSV.get(section, [])
+            elif mode == self.MODE_LEARNED:
+                quiz_pool = [w for w in self.learned_words if w['section'] == section]
+            elif mode == self.MODE_MISTAKE:
+                quiz_pool = [w for w in self.mistake_words if w['section'] == section]
 
-        # 出題数の選択
-        self.num_questions_var = tk.IntVar(value=10)
-        ttk.Label(self, text="📝 出題数").pack(pady=(20, 5))
-        num_menu = ttk.OptionMenu(self, self.num_questions_var, 10, 5, 10, 15, 20, 30)
-        num_menu.pack(pady=10)
+        if not quiz_pool:
+            messagebox.showinfo("情報", f"対象の単語が見つかりませんでした。")
+            return
 
-        # 各ボタン（TButtonスタイルが自動で適用）
-        ttk.Button(self, text="クイズ開始", command=self.start_quiz).pack(pady=(20, 10))
-        ttk.Button(self, text="復習モード", command=self.start_review).pack(pady=5)
-        ttk.Button(self, text="間違えた単語リスト", command=lambda: controller.show_frame("MistakeListPage")).pack(pady=5)
+        self.current_quiz_words = random.sample(quiz_pool, min(count, len(quiz_pool)))
+        self.session_mistakes = []
+        self.show_frame(QuizFrame, words=self.current_quiz_words, selected_section=section)
+    
+    def finalize_quiz(self, checked_words, unchecked_words):
+        self.move_words_to_dest(checked_words, self.learned_words, self.mistake_words)
+        self.move_words_to_dest(unchecked_words, self.mistake_words, self.learned_words)
+        save_json(LEARNED_FILE, self.learned_words)
+        save_json(MISTAKE_FILE, self.mistake_words)
+        self.show_frame(MainMenu)
 
-    def start_quiz(self):
-        section = self.section_var.get()
-        num_questions = self.num_questions_var.get()
-        self.controller.start_quiz(section=section, num_questions=num_questions)
+    def move_words_to_dest(self, words_to_move, source_list, dest_list):
+        for word in words_to_move:
+            source_list[:] = [w for w in source_list if not (w['word'] == word['word'] and w['section'] == word['section'])]
+            if not any(d['word'] == word['word'] and d['section'] == word['section'] for d in dest_list):
+                dest_list.append(word)
 
-    def start_review(self):
-        section = self.section_var.get()
-        num_questions = self.num_questions_var.get()
-        self.controller.start_quiz(section=section, num_questions=num_questions, review_mode=True)
-
-class QuizPage(ttk.Frame):
+# ===== メインメニュー画面 =====
+class MainMenu(ttk.Frame):
     def __init__(self, parent, controller):
         super().__init__(parent)
         self.controller = controller
-        self.configure(style="White.TFrame")  # 白背景
+        
+    def prepare_frame(self):
+        for widget in self.winfo_children(): widget.destroy()
+        self.columnconfigure((0, 2), weight=1)
+        self.columnconfigure(1, weight=3)
+        inner_frame = ttk.Frame(self)
+        inner_frame.grid(row=0, column=1, sticky="nsew", pady=15)
+        ttk.Label(inner_frame, text="C-Learning", style="Header.TLabel").pack(pady=(10, 10))
+        settings_frame = ttk.Frame(inner_frame)
+        settings_frame.pack(pady=5)
+        ttk.Label(settings_frame, text="セクション:").grid(row=0, column=0, sticky="e", padx=4)
+        
+        all_sections = ["すべて"] + list(CSV_FILES.keys())
+        section_menu = ttk.OptionMenu(
+            settings_frame, 
+            self.controller.main_menu_section, 
+            self.controller.main_menu_section.get(), 
+            *all_sections, 
+            style="TMenubutton"
+        )
+        section_menu.grid(row=0, column=1, sticky="w")
+        
+        ttk.Label(settings_frame, text="出題数:").grid(row=1, column=0, sticky="e", padx=4, pady=(5,0))
+        
+        count_options = [5, 10, 15, 20, 25, 30]
+        count_menu = ttk.OptionMenu(
+            settings_frame, 
+            self.controller.main_menu_count, 
+            self.controller.main_menu_count.get(), 
+            *count_options,
+            style="TMenubutton"
+        )
+        count_menu.grid(row=1, column=1, sticky="w", pady=(5,0))
+        
+        btn_frame = ttk.Frame(inner_frame)
+        btn_frame.pack(pady=20, fill="x", expand=True)
+        ttk.Button(btn_frame, text="セクション消化", command=lambda: self.start(self.controller.MODE_DIGEST)).pack(pady=4, fill="x")
+        ttk.Button(btn_frame, text="ランダム出題", command=lambda: self.start(self.controller.MODE_RANDOM)).pack(pady=4, fill="x")
+        ttk.Button(btn_frame, text="覚えた単語から出題", command=lambda: self.start(self.controller.MODE_LEARNED)).pack(pady=4, fill="x")
+        ttk.Button(btn_frame, text="間違えた単語から出題", command=lambda: self.start(self.controller.MODE_MISTAKE)).pack(pady=4, fill="x")
+        ttk.Button(inner_frame, text="単語リスト編集", command=lambda: self.controller.show_frame(EditModeFrame)).pack(pady=(8, 0), fill="x")
 
-        # ==== スタイル設定 ====
-        style = ttk.Style()
-        style.configure("Quiz.TLabel", font=("Meiryo", 12), background="white")
-        style.configure("QuizWord.TLabel", font=("Meiryo", 20, "bold"), background="white")
-        style.configure("QuizFeedback.TLabel", font=("Meiryo", 14), background="white")
-
-        style.configure("Quiz.TButton", font=("Meiryo", 12), padding=4)
-        style.configure("Correct.TButton", font=("Meiryo", 12), foreground="white", background="#88D38C")
-        style.map("Correct.TButton", background=[("active", "#88D38C")])
-
-        style.configure("Incorrect.TButton", font=("Meiryo", 12), foreground="white", background="#F77A7A")
-        style.map("Incorrect.TButton", background=[("active", "#D06060")])
-
-        style.configure("Next.TButton", font=("Meiryo", 13), padding=6)
-
-        # ==== UI構成 ====
-        self.progress_label = ttk.Label(self, text="", style="Quiz.TLabel")
-        self.progress_label.pack(pady=(25, 8))
-
-        self.word_label = ttk.Label(self, text="", style="QuizWord.TLabel")
-        self.word_label.pack(pady=15)
-
-        self.buttons = []
-        for i in range(4):
-            btn = ttk.Button(self, text="", command=lambda i=i: self.check_answer(i), style="Quiz.TButton", width=18)
-            btn.pack(pady=4, padx=20, ipady=6)
-            self.buttons.append(btn)
-
-        self.feedback = ttk.Label(self, text="", style="QuizFeedback.TLabel")
-        self.feedback.pack(pady=8)
-
-        self.next_btn = ttk.Button(self, text="次へ", command=self.next_question, state="disabled", style="Next.TButton", width=10)
-        self.next_btn.pack(pady=8)
-
-    def load_question(self):
-        if self.controller.current_index >= self.controller.total:
-            self.show_result()
+    def start(self, mode):
+        section = self.controller.main_menu_section.get()
+        count = self.controller.main_menu_count.get()
+        
+        if not section:
+            messagebox.showwarning("注意", "セクションが選択されていません。")
             return
+            
+        self.controller.start_quiz(mode, section, count)
 
-        word = self.controller.current_words[self.controller.current_index]
-        section_words = CSV_DATA[word["section"]]
-        self.progress_label.config(text=f"{self.controller.current_index + 1}/{self.controller.total} 問目")
-        self.word_label.config(text=word["word"])
+# ===== クイズ画面 =====
+class QuizFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent)
+        self.controller = controller
+        self.quiz_words, self.current_word, self.current_index, self.score, self.selected_section = [], None, 0, 0, ""
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        self.progress_label = ttk.Label(self, text="", font=("Meiryo", 10))
+        self.progress_label.grid(row=0, column=0, pady=(12, 4))
+        self.word_label = ttk.Label(self, text="", style="QuizWord.TLabel", wraplength=280)
+        self.word_label.grid(row=1, column=0, pady=8, padx=15)
+        self.buttons_frame = ttk.Frame(self)
+        self.buttons_frame.grid(row=2, column=0, padx=15, sticky="ew")
+        self.choice_buttons = []
+        for i in range(4):
+            btn = ttk.Button(self.buttons_frame, text="", command=lambda b=i: self.check_answer(b))
+            btn.pack(pady=3, ipady=4, fill="x")
+            self.choice_buttons.append(btn)
+        self.feedback_label = ttk.Label(self, text="", font=("Meiryo", 14, "bold"))
+        self.feedback_label.grid(row=3, column=0, pady=12)
 
-        correct_meaning = word["meaning"]
-        wrong_choices = [w["meaning"] for w in section_words if w["meaning"] != correct_meaning]
-        options = random.sample(wrong_choices, min(3, len(wrong_choices))) + [correct_meaning]
+    def prepare_frame(self, words, selected_section):
+        self.quiz_words, self.selected_section, self.current_index, self.score = words, selected_section, 0, 0
+        self.controller.session_mistakes = []
+        self.display_question()
+
+    def display_question(self):
+        if self.current_index >= len(self.quiz_words):
+            self.controller.show_frame(ResultConfirmationFrame, 
+                                       quiz_words=self.quiz_words, 
+                                       session_mistakes=self.controller.session_mistakes,
+                                       score=self.score)
+            return
+        self.current_word = self.quiz_words[self.current_index]
+        self.progress_label.config(text=f"{self.current_index + 1} / {len(self.quiz_words)}")
+        self.word_label.config(text=self.current_word["word"])
+        
+        if self.selected_section == "すべて":
+            meanings_pool = list(chain.from_iterable(ALL_WORDS_FROM_CSV.values()))
+        else:
+            meanings_pool = ALL_WORDS_FROM_CSV.get(self.selected_section, [])
+            
+        correct_answer = self.current_word["meaning"]
+        all_meanings = {w["meaning"] for w in meanings_pool}
+        all_meanings.discard(correct_answer)
+        
+        wrong_choices = random.sample(list(all_meanings), min(3, len(all_meanings)))
+        options = wrong_choices + [correct_answer]
         random.shuffle(options)
+        
+        for i, option in enumerate(options):
+            self.choice_buttons[i].config(text=option, state="normal", style="TButton")
 
-        self.correct_answer = correct_meaning
-        self.current_word = word
-
-        for i, opt in enumerate(options):
-            self.buttons[i].config(text=opt, state="normal", style="Quiz.TButton")
-
-        self.feedback.config(text="")
-        self.next_btn.config(state="disabled")
-
-    def check_answer(self, index):
-        selected = self.buttons[index].cget("text")
-        is_correct = selected == self.correct_answer
-
-        if is_correct:
-            self.controller.score += 1
-            self.feedback.config(text="正解！", foreground="green")
-            self.buttons[index].config(style="Correct.TButton")
+    def check_answer(self, idx):
+        selected_answer = self.choice_buttons[idx].cget("text")
+        correct_answer = self.current_word["meaning"]
+        
+        if selected_answer == correct_answer:
+            delay = 1100  # 正解時の表示時間
+            self.score += 1
+            self.feedback_label.config(text="正解！", foreground="#50D555")
+            self.choice_buttons[idx].config(style="Correct.TButton")
         else:
-            self.feedback.config(text=f"不正解（正解: {self.correct_answer}）", foreground="red")
-            self.controller.add_mistake(self.current_word)
-            self.buttons[index].config(style="Incorrect.TButton")
-
-        for btn in self.buttons:
+            delay = 1600  # 不正解時の表示時間を2.0秒に設定
+            self.controller.session_mistakes.append(self.current_word)
+            self.feedback_label.config(text="不正解！", foreground="#DD5B51")
+            self.choice_buttons[idx].config(style="Incorrect.TButton")
+            for btn in self.choice_buttons:
+                if btn.cget("text") == correct_answer:
+                    btn.config(style="Correct.TButton")
+                    break
+        
+        for btn in self.choice_buttons:
             btn.config(state="disabled")
-
-        if is_correct:
-            self.after(1000, self.next_question)
-        else:
-            self.next_btn.config(state="normal")
+            
+        self.after(delay, self.next_question)
 
     def next_question(self):
-        self.controller.current_index += 1
-        self.load_question()
+        self.current_index += 1
+        
+        self.word_label.config(text="")
+        self.feedback_label.config(text="")
+        for btn in self.choice_buttons:
+            btn.config(text="", style="TButton")
+        
+        self.update_idletasks()
+        
+        self.display_question()
 
-    def show_result(self):
-        for widget in self.winfo_children():
-            widget.pack_forget()  # 一旦クイズ画面の全widgetを非表示
-
-        self.result_frame = ttk.Frame(self, style="White.TFrame")
-        self.result_frame.pack(fill="both", expand=True, padx=20, pady=20)
-
-        ttk.Label(self.result_frame, text="追加する単語を選択してください：", font=("Meiryo", 13)).pack(pady=(10, 15))
-
-        correct_words = [
-            word for word in self.controller.current_words
-            if word not in self.controller.session_mistakes
-        ]
-        self.vars = []
-
-        # 間違えた単語（チェックON）
-        for word in self.controller.session_mistakes:
-            var = tk.BooleanVar(value=True)
-            self.vars.append((var, word))
-            ttk.Checkbutton(
-                self.result_frame,
-                text=f"{word['word']} - {word['meaning']} ({word['section']})",
-                variable=var
-            ).pack(anchor="w")
-
-        # 正解した単語（チェックOFF）
-        for word in correct_words:
-            var = tk.BooleanVar(value=False)
-            self.vars.append((var, word))
-            ttk.Checkbutton(
-                self.result_frame,
-                text=f"{word['word']} - {word['meaning']} ({word['section']})",
-                variable=var
-            ).pack(anchor="w")
-
-        # スコア表示
-        score_text = f"スコア: {self.controller.score}/{self.controller.total}"
-        ttk.Label(self.result_frame, text=score_text, font=("Meiryo", 12, "bold"), foreground="blue").pack(pady=10)
-
-        # 確定ボタン
-        ttk.Button(self.result_frame,
-                   text="メインメニューに戻る",
-                   command=self.confirm_result).pack(pady=15)
-
-    def confirm_result(self):
-        selected = [word for var, word in self.vars if var.get()]
-        self.controller.finalize_mistakes(selected)
-
-        # result_frame を消して、メインメニューへ
-        self.result_frame.pack_forget()
-        self.controller.show_frame("MainMenu")
-
-class MistakeReviewPage(QuizPage):
-    def start_review(self):
-        self.correct_count = 0  # 正解数カウントを初期化
-        self.load_question()
-
-    def process_answer(self, selected):
-        correct = selected == self.controller.current_words[self.index]["meaning"]
-        if correct:
-            self.correct_count += 1
-        self.index += 1
-        if self.index < len(self.controller.current_words):
-            self.load_question()
-        else:
-            self.show_score_and_removal()
-
-    def show_score_and_removal(self):
-        # スコアポップアップ
-        score_popup = tk.Toplevel(self)
-        score_popup.title("復習結果")
-
-        total = len(self.controller.current_words)
-        message = f"正解数：{self.correct_count} / {total}"
-
-        ttk.Label(score_popup, text=message, font=("Meiryo", 14)).pack(pady=15)
-        ttk.Button(score_popup, text="次へ", command=lambda: [score_popup.destroy(), self.show_removal_popup()]).pack(pady=10)
-
-    def show_removal_popup(self):
-        # 間違えた単語から削除する確認ポップアップ
-        popup = tk.Toplevel(self)
-        popup.title("復習済み単語の削除")
-
-        ttk.Label(popup, text="復習した単語を間違いリストから削除しますか？", font=("Meiryo", 12)).pack(pady=10)
-
-        vars = []
-
-        for word in self.controller.current_words:
-            var = tk.BooleanVar(value=False)
-            vars.append((var, word))
-            ttk.Checkbutton(
-                popup,
-                text=f"{word['word']} - {word['meaning']} ({word['section']})",
-                variable=var
-            ).pack(anchor="w", padx=20)
-
-        def confirm():
-            selected_to_remove = [word for var, word in vars if var.get()]
-            for word in selected_to_remove:
-                self.controller.remove_mistake(word)
-
-            popup.destroy()
-            messagebox.showinfo("完了", "選択された単語をリストから削除しました")
-            self.controller.frames["MistakeListPage"].load_mistakes()
-            self.controller.show_frame("MainMenu")
-
-        ttk.Button(popup, text="確定", command=confirm).pack(pady=10)
-
-class MistakeListPage(ttk.Frame):
+# ===== 結果確認画面 =====
+class ResultConfirmationFrame(ttk.Frame):
     def __init__(self, parent, controller):
-        super().__init__(parent, style="White.TFrame")
+        super().__init__(parent)
         self.controller = controller
 
-        # スタイル設定（背景・ボタンなど）
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure("TButton", font=("Meiryo", 14), padding=10, background="#f0f0f0", foreground="black")
-        style.map("TButton", background=[("active", "#d0e0ff")])
-        style.configure("TLabel", background="white", font=("Meiryo", 14))
-        style.configure("White.TFrame", background="white")
-
-        # ヘッダーラベル
-        ttk.Label(self, text="間違えた単語リスト", font=("Meiryo", 16, "bold")).pack(pady=(30, 10))
-
-        # セクション選択ドロップダウン
-        self.section_var = tk.StringVar(value="全て")
-        section_options = ["全て"] + sorted(set(word['section'] for word in controller.mistakes))
-        section_menu = ttk.OptionMenu(self, self.section_var, self.section_var.get(), *section_options, command=self.on_section_change)
-        section_menu.pack(pady=(5, 10))
-
-        # 単語リスト（Listbox：複数選択・範囲選択対応）
-        self.word_listbox = tk.Listbox(
-            self, width=40, height=10, font=("Meiryo", 10),
-            bg="#ccdedd", fg="black", selectbackground="#1383fb",
-            selectmode="extended"  # ← 範囲選択可能なモード
+    def prepare_frame(self, quiz_words, session_mistakes, score):
+        for widget in self.winfo_children(): widget.destroy()
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(3, weight=1)
+        ttk.Label(self, text="結果確認", font=("Meiryo", 15, "bold")).grid(row=0, column=0, pady=(22, 5))
+        ttk.Label(self, text=f"スコア: {score} / {len(quiz_words)}", font=("Meiryo", 12)).grid(row=1, column=0, pady=4)
+        ttk.Label(self, text="「間違い」として記録する単語にチェック", font=("Meiryo", 9)).grid(row=2, column=0, pady=(10, 4))
+        self.vars_and_words = []
+        mistake_word_set = {m["word"] for m in session_mistakes}
+        canvas = tk.Canvas(self, bg="#FAFAFA", highlightthickness=0)
+        scrollbar = ttk.Scrollbar(self, orient="vertical", command=canvas.yview)
+        list_frame = ttk.Frame(canvas)
+        list_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=list_frame, anchor="nw")
+        canvas.config(yscrollcommand=scrollbar.set)
+        canvas.grid(row=3, column=0, sticky="nsew", padx=15)
+        scrollbar.grid(row=3, column=1, sticky="ns")
+        list_frame.columnconfigure(0, weight=1)
+        for idx, word in enumerate(quiz_words):
+            var = tk.BooleanVar(value=(word["word"] in mistake_word_set))
+            cb_text = f"{word['word']} – {word['meaning']}"
+            cb = ttk.Checkbutton(list_frame, text=cb_text, variable=var, style="Result.TCheckbutton")
+            cb.grid(row=idx, column=0, sticky="w", padx=5, pady=2)
+            self.vars_and_words.append((var, word))
+        ttk.Button(self, text="確定して保存", command=self.confirm).grid(
+            row=4, column=0, columnspan=2, pady=15, padx=35, sticky="ew"
         )
-        self.word_listbox.pack(pady=10)
 
-        # ボタン類
-        ttk.Button(self, text="削除", command=self.remove_selected).pack(pady=(5, 3))
-        ttk.Button(self, text="メニューに戻る", command=lambda: controller.show_frame("MainMenu")).pack(pady=(5, 20))
+    def confirm(self):
+        checked_words = [word for var, word in self.vars_and_words if var.get()]
+        unchecked_words = [word for var, word in self.vars_and_words if not var.get()]
+        self.controller.finalize_quiz(checked_words, unchecked_words)
 
-        # 初期データ読み込み
-        self.load_mistakes()
+# ===== 単語リスト編集画面 =====
+class EditModeFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent)
+        self.controller = controller
 
-    def load_mistakes(self):
-        """現在のセクションに応じた単語を表示"""
-        self.word_listbox.delete(0, tk.END)
-        selected_section = self.section_var.get()
-        self.filtered_mistakes = []
+    def prepare_frame(self):
+        for widget in self.winfo_children(): widget.destroy()
+        
+        self.grid_columnconfigure((0, 2), weight=1)
+        self.grid_columnconfigure(1, weight=0)
+        self.grid_rowconfigure(2, weight=1)
+        
+        top_frame = ttk.Frame(self)
+        top_frame.grid(row=0, column=0, columnspan=3, pady=(10, 5))
+        
+        ttk.Label(top_frame, text="セクションで絞り込み:").pack(side="left", padx=(10, 5))
+        
+        all_sections = ["すべて"] + list(CSV_FILES.keys())
+        
+        section_menu = ttk.OptionMenu(
+            top_frame, 
+            self.controller.edit_mode_section, 
+            self.controller.edit_mode_section.get(), 
+            *all_sections, 
+            command=self.refresh_lists,
+            style="TMenubutton"
+        )
+        section_menu.pack(side="left")
+        
+        ttk.Label(self, text="覚えた単語", font=("Meiryo", 10, "bold")).grid(row=1, column=0, pady=(5,0))
+        ttk.Label(self, text="間違い単語", font=("Meiryo", 10, "bold")).grid(row=1, column=2, pady=(5,0))
+        
+        learned_frame = ttk.Frame(self)
+        learned_frame.grid(row=2, column=0, sticky="nsew", padx=(8, 0), pady=5)
+        learned_frame.rowconfigure(0, weight=1)
+        learned_frame.columnconfigure(0, weight=1)
+        self.learned_listbox = tk.Listbox(learned_frame, selectmode="extended", font=("Meiryo", 9))
+        learned_scrollbar = ttk.Scrollbar(learned_frame, orient="vertical", command=self.learned_listbox.yview)
+        self.learned_listbox.config(yscrollcommand=learned_scrollbar.set)
+        self.learned_listbox.grid(row=0, column=0, sticky="nsew")
+        learned_scrollbar.grid(row=0, column=1, sticky="ns")
 
-        for word in self.controller.mistakes:
-            if selected_section == "全て" or word["section"] == selected_section:
-                display_text = f"{word['word']} - {word['meaning']} ({word['section']})"
-                self.word_listbox.insert(tk.END, display_text)
-                self.filtered_mistakes.append(word)
+        mistake_frame = ttk.Frame(self)
+        mistake_frame.grid(row=2, column=2, sticky="nsew", padx=(0, 8), pady=5)
+        mistake_frame.rowconfigure(0, weight=1)
+        mistake_frame.columnconfigure(0, weight=1)
+        self.mistake_listbox = tk.Listbox(mistake_frame, selectmode="extended", font=("Meiryo", 9))
+        mistake_scrollbar = ttk.Scrollbar(mistake_frame, orient="vertical", command=self.mistake_listbox.yview)
+        self.mistake_listbox.config(yscrollcommand=mistake_scrollbar.set)
+        self.mistake_listbox.grid(row=0, column=0, sticky="nsew")
+        mistake_scrollbar.grid(row=0, column=1, sticky="ns")
+        
+        button_frame = ttk.Frame(self)
+        button_frame.grid(row=2, column=1, padx=4)
+        ttk.Button(button_frame, text=">", command=self.move_to_mistake, width=2).pack(pady=10)
+        ttk.Button(button_frame, text="<", command=self.move_to_learned, width=2).pack(pady=10)
+        
+        ttk.Button(self, text="メニューに戻る", command=self.on_close).grid(
+            row=3, column=0, columnspan=3, pady=10, padx=30, sticky="ew"
+        )
+        
+        self.refresh_lists()
 
-    def on_section_change(self, *_):
-        """セクション選択変更時にリストを更新"""
-        self.load_mistakes()
+    def refresh_lists(self, *_):
+        self.learned_listbox.delete(0, tk.END)
+        self.mistake_listbox.delete(0, tk.END)
 
-    def remove_selected(self):
-        """選択中の単語（複数）を削除し、リストを更新"""
-        selected_indices = self.word_listbox.curselection()
-        if not selected_indices:
-            return
+        selected_section = self.controller.edit_mode_section.get()
 
-        for i in reversed(selected_indices):
-            word_to_remove = self.filtered_mistakes[i]
-            self.controller.remove_mistake(word_to_remove)
+        learned_pool = self.controller.learned_words
+        mistake_pool = self.controller.mistake_words
 
-        self.load_mistakes()
+        if selected_section != "すべて":
+            learned_pool = [w for w in learned_pool if w.get('section') == selected_section]
+            mistake_pool = [w for w in mistake_pool if w.get('section') == selected_section]
 
-# ===== 実行 =====
+        self.sorted_learned = sorted(learned_pool, key=lambda x: x.get('word', ''))
+        self.sorted_mistakes = sorted(mistake_pool, key=lambda x: x.get('word', ''))
+        
+        for word in self.sorted_learned: self.learned_listbox.insert(tk.END, f"{word['word']}")
+        for word in self.sorted_mistakes: self.mistake_listbox.insert(tk.END, f"{word['word']}")
+
+    def move_to_mistake(self):
+        selected_indices = self.learned_listbox.curselection()
+        if not selected_indices: return
+        
+        words_to_move = [self.sorted_learned[i] for i in selected_indices]
+        self.controller.move_words_to_dest(words_to_move, self.controller.learned_words, self.controller.mistake_words)
+        self.refresh_lists()
+
+    def move_to_learned(self):
+        selected_indices = self.mistake_listbox.curselection()
+        if not selected_indices: return
+        
+        words_to_move = [self.sorted_mistakes[i] for i in selected_indices]
+        self.controller.move_words_to_dest(words_to_move, self.controller.mistake_words, self.controller.learned_words)
+        self.refresh_lists()
+
+    def on_close(self):
+        save_json(LEARNED_FILE, self.controller.learned_words)
+        save_json(MISTAKE_FILE, self.controller.mistake_words)
+        self.controller.show_frame(MainMenu)
+
+# ===== アプリケーションの実行 =====
 if __name__ == "__main__":
     app = FlashcardApp()
     app.mainloop()
-#　ver.1.4
