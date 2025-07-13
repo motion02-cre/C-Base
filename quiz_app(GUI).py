@@ -1,4 +1,4 @@
-# === C-Learning コードver.2.2 (表示時間調整版 - 完全版) ===
+# === C-Learning コードver.1.6 (完全版) ===
 import tkinter as tk
 from tkinter import ttk, messagebox
 import csv
