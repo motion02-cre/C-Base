@@ -1,4 +1,6 @@
-# === C-Learning コードver.1.6 (完全版) ===
+
+
+# === C-Learning コード ver.2.3 (進捗表示機能追加版) ===
 import tkinter as tk
 from tkinter import ttk, messagebox
 import csv
@@ -61,6 +63,9 @@ class FlashcardApp(tk.Tk):
         self.main_menu_count = tk.IntVar(value=10)
         self.edit_mode_section = tk.StringVar(value="すべて")
         
+        # ✅ 1. セクション選択が変更されたら、進捗表示を更新するよう設定
+        self.main_menu_section.trace_add("write", self.update_progress_bar)
+
         self.current_quiz_words = []
         self.session_mistakes = []
 
@@ -77,6 +82,35 @@ class FlashcardApp(tk.Tk):
 
         self.show_frame(MainMenu)
 
+    # ✅ 2. 進捗表示を更新するためのコールバック関数
+    def update_progress_bar(self, *args):
+        # MainMenuフレームのupdate_progress_displayメソッドを呼び出す
+        main_menu_frame = self.frames.get(MainMenu)
+        if main_menu_frame and hasattr(main_menu_frame, 'update_progress_display'):
+            main_menu_frame.update_progress_display()
+
+    # ✅ 3. 進捗状況を計算するロジック
+    def get_progress_stats(self, section):
+        if section == "すべて":
+            total_words = sum(len(words) for words in ALL_WORDS_FROM_CSV.values())
+            learned_count = len(self.learned_words)
+            mistake_count = len(self.mistake_words)
+        else:
+            total_words = len(ALL_WORDS_FROM_CSV.get(section, []))
+            learned_count = len([w for w in self.learned_words if w.get('section') == section])
+            mistake_count = len([w for w in self.mistake_words if w.get('section') == section])
+        
+        if total_words == 0:
+            return {"learned": 0, "mistake": 0, "unlearned": 0}
+
+        unlearned_count = total_words - learned_count - mistake_count
+        
+        return {
+            "learned": learned_count / total_words,
+            "mistake": mistake_count / total_words,
+            "unlearned": unlearned_count / total_words,
+        }
+
     def setup_styles(self):
         style = ttk.Style()
         style.theme_use("clam")
@@ -87,6 +121,8 @@ class FlashcardApp(tk.Tk):
         style.configure("Header.TLabel", font=("Meiryo", 19, "bold"))
         style.configure("QuizWord.TLabel", font=("Meiryo", 22, "bold"))
         style.configure("Result.TCheckbutton", font=("Meiryo", 9), background="#FAFAFA")
+        style.configure("Progress.TLabel", background="#FAFAFA", font=("Meiryo", 9))
+
 
         font_setting = ("Meiryo", 10, "bold")
         
@@ -98,6 +134,10 @@ class FlashcardApp(tk.Tk):
 
     def show_frame(self, frame_class, **kwargs):
         frame = self.frames[frame_class]
+        # 画面表示時に必ず進捗が更新されるようにする
+        if frame_class == MainMenu:
+            self.update_progress_bar()
+            
         if hasattr(frame, "prepare_frame"):
             frame.prepare_frame(**kwargs)
         frame.tkraise()
@@ -156,55 +196,117 @@ class MainMenu(ttk.Frame):
         super().__init__(parent)
         self.controller = controller
         
-    def prepare_frame(self):
-        for widget in self.winfo_children(): widget.destroy()
+        # ウィジェットを一度だけ作成
+        self._build_widgets()
+
+    def _build_widgets(self):
+        """メインメニューのウィジェットを作成する"""
         self.columnconfigure((0, 2), weight=1)
-        self.columnconfigure(1, weight=3)
+        self.columnconfigure(1, weight=1) 
+        
         inner_frame = ttk.Frame(self)
-        inner_frame.grid(row=0, column=1, sticky="nsew", pady=15)
+        inner_frame.grid(row=0, column=1, sticky="nsew", pady=10)
+        
         ttk.Label(inner_frame, text="C-Learning", style="Header.TLabel").pack(pady=(10, 10))
+        
+        # --- 設定フレーム ---
         settings_frame = ttk.Frame(inner_frame)
         settings_frame.pack(pady=5)
         ttk.Label(settings_frame, text="セクション:").grid(row=0, column=0, sticky="e", padx=4)
-        
         all_sections = ["すべて"] + list(CSV_FILES.keys())
-        section_menu = ttk.OptionMenu(
-            settings_frame, 
-            self.controller.main_menu_section, 
-            self.controller.main_menu_section.get(), 
-            *all_sections, 
-            style="TMenubutton"
+        self.section_menu = ttk.OptionMenu(
+            settings_frame, self.controller.main_menu_section, 
+            self.controller.main_menu_section.get(), *all_sections, style="TMenubutton"
         )
-        section_menu.grid(row=0, column=1, sticky="w")
-        
+        self.section_menu.grid(row=0, column=1, sticky="w")
         ttk.Label(settings_frame, text="出題数:").grid(row=1, column=0, sticky="e", padx=4, pady=(5,0))
-        
         count_options = [5, 10, 15, 20, 25, 30]
-        count_menu = ttk.OptionMenu(
-            settings_frame, 
-            self.controller.main_menu_count, 
-            self.controller.main_menu_count.get(), 
-            *count_options,
-            style="TMenubutton"
+        self.count_menu = ttk.OptionMenu(
+            settings_frame, self.controller.main_menu_count, 
+            self.controller.main_menu_count.get(), *count_options, style="TMenubutton"
         )
-        count_menu.grid(row=1, column=1, sticky="w", pady=(5,0))
+        self.count_menu.grid(row=1, column=1, sticky="w", pady=(5,0))
         
+        # --- 進捗表示エリア ---
+        progress_frame = ttk.Frame(inner_frame)
+        progress_frame.pack(pady=15, padx=5, fill="x")
+        
+        self.progress_canvas = tk.Canvas(progress_frame, height=20, bg="#E0E0E0", highlightthickness=0)
+        self.progress_canvas.pack(fill="x")
+        
+        self.progress_labels_frame = ttk.Frame(progress_frame)
+        self.progress_labels_frame.pack(fill="x", pady=(5,0))
+        
+        self.learned_label = ttk.Label(self.progress_labels_frame, text="覚えた: 0%", style="Progress.TLabel", foreground="#54AD57")
+        self.learned_label.pack(side="left", expand=True)
+        self.mistake_label = ttk.Label(self.progress_labels_frame, text="間違い: 0%", style="Progress.TLabel", foreground="#CA5B53")
+        self.mistake_label.pack(side="left", expand=True)
+        self.unlearned_label = ttk.Label(self.progress_labels_frame, text="未学習: 0%", style="Progress.TLabel", foreground="#888888")
+        self.unlearned_label.pack(side="left", expand=True)
+
+        # --- ボタンフレーム ---
         btn_frame = ttk.Frame(inner_frame)
-        btn_frame.pack(pady=20, fill="x", expand=True)
-        ttk.Button(btn_frame, text="セクション消化", command=lambda: self.start(self.controller.MODE_DIGEST)).pack(pady=4, fill="x")
-        ttk.Button(btn_frame, text="ランダム出題", command=lambda: self.start(self.controller.MODE_RANDOM)).pack(pady=4, fill="x")
-        ttk.Button(btn_frame, text="覚えた単語から出題", command=lambda: self.start(self.controller.MODE_LEARNED)).pack(pady=4, fill="x")
-        ttk.Button(btn_frame, text="間違えた単語から出題", command=lambda: self.start(self.controller.MODE_MISTAKE)).pack(pady=4, fill="x")
-        ttk.Button(inner_frame, text="単語リスト編集", command=lambda: self.controller.show_frame(EditModeFrame)).pack(pady=(8, 0), fill="x")
+        btn_frame.pack(pady=10)
+        btn_frame.columnconfigure(0, weight=1)
+
+        # 全てのボタンを同じgridで配置
+        ttk.Button(btn_frame, text="セクション消化", command=lambda: self.start(self.controller.MODE_DIGEST)).grid(row=0, column=0, pady=2, sticky="ew")
+        ttk.Button(btn_frame, text="ランダム出題", command=lambda: self.start(self.controller.MODE_RANDOM)).grid(row=1, column=0, pady=2, sticky="ew")
+        ttk.Button(btn_frame, text="覚えた単語から出題", command=lambda: self.start(self.controller.MODE_LEARNED)).grid(row=2, column=0, pady=2, sticky="ew")
+        ttk.Button(btn_frame, text="間違えた単語から出題", command=lambda: self.start(self.controller.MODE_MISTAKE)).grid(row=3, column=0, pady=2, sticky="ew")
+        ttk.Button(btn_frame, text="単語リスト編集", command=lambda: self.controller.show_frame(EditModeFrame)).grid(row=4, column=0, pady=(10, 0), sticky="ew")
+
+
+    def prepare_frame(self):
+        """画面が表示されるたびに呼び出される"""
+        # ドロップダウンの選択肢を最新に保つ
+        current_selection = self.controller.main_menu_section.get()
+        all_sections = ["すべて"] + list(CSV_FILES.keys())
+        menu = self.section_menu["menu"]
+        menu.delete(0, "end")
+        for s in all_sections:
+            menu.add_command(label=s, command=tk._setit(self.controller.main_menu_section, s))
+        
+        if current_selection not in all_sections:
+            self.controller.main_menu_section.set(all_sections[0])
+        
+        # 進捗も更新
+        self.update_progress_display()
+        
+    def update_progress_display(self):
+        """進捗表示を更新する"""
+        section = self.controller.main_menu_section.get()
+        stats = self.controller.get_progress_stats(section)
+        
+        bar_width = self.progress_canvas.winfo_width()
+        if bar_width <= 1: 
+            self.after(50, self.update_progress_display) 
+            return
+            
+        self.progress_canvas.delete("all")
+        
+        # カラーバーの描画
+        learned_width = bar_width * stats["learned"]
+        mistake_width = bar_width * stats["mistake"]
+        
+        if learned_width > 0:
+            self.progress_canvas.create_rectangle(0, 0, learned_width, 20, fill="#9EF9A1", width=0)
+        if mistake_width > 0:
+            self.progress_canvas.create_rectangle(learned_width, 0, learned_width + mistake_width, 20, fill="#F88077", width=0)
+
+        # ラベルの更新
+        self.learned_label.config(text=f"覚えた: {stats['learned']:.0%}")
+        self.mistake_label.config(text=f"間違い: {stats['mistake']:.0%}")
+        self.unlearned_label.config(text=f"未学習: {stats['unlearned']:.0%}")
+
 
     def start(self, mode):
+        """クイズ開始の司令をcontrollerに送る"""
         section = self.controller.main_menu_section.get()
         count = self.controller.main_menu_count.get()
-        
         if not section:
             messagebox.showwarning("注意", "セクションが選択されていません。")
             return
-            
         self.controller.start_quiz(mode, section, count)
 
 # ===== クイズ画面 =====
