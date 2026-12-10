@@ -10,7 +10,8 @@ import random
 from itertools import chain
 
 # ===== ファイルパス設定 =====
-CSV_FILES = {"section1": "section1.csv", "section2": "section2.csv"}
+CSV_FILES = {"section1": "section1.csv", "section2": "section2.csv"
+}
 LEARNED_FILE = "learned.json"
 MISTAKE_FILE = "mistake.json" 
 
@@ -142,6 +143,9 @@ class FlashcardApp(tk.Tk):
             frame.prepare_frame(**kwargs)
         frame.tkraise()
 
+    def normalize_section(s):
+     return s.lower().strip()
+
     def start_quiz(self, mode, section, count):
         quiz_pool = []
         
@@ -158,10 +162,22 @@ class FlashcardApp(tk.Tk):
                 quiz_pool = self.mistake_words
         else:
             if mode == self.MODE_DIGEST:
-                learned_set = {f"{w['section']}-{w['word']}" for w in self.learned_words}
-                mistake_set = {f"{w['section']}-{w['word']}" for w in self.mistake_words}
+                learned_set = {
+                    f"{normalize_section(w.get('section', ''))}-{w['word']}"
+                    for w in self.learned_words
+                }
+                mistake_set = {
+                    f"{normalize_section(w.get('section', ''))}-{w['word']}"
+                    for w in self.mistake_words
+                }
+
                 all_csv_words = ALL_WORDS_FROM_CSV.get(section, [])
-                quiz_pool = [w for w in all_csv_words if f"{w['section']}-{w['word']}" not in learned_set and f"{w['section']}-{w['word']}" not in mistake_set]
+                quiz_pool = [
+                    w for w in all_csv_words
+                    if f"{normalize_section(w['section'])}-{w['word']}" not in learned_set
+                    and f"{normalize_section(w['section'])}-{w['word']}" not in mistake_set
+                ]
+
             elif mode == self.MODE_RANDOM:
                 quiz_pool = ALL_WORDS_FROM_CSV.get(section, [])
             elif mode == self.MODE_LEARNED:
